@@ -7,6 +7,16 @@ cmake_minimum_required(VERSION 3.22)
 # User is free to modify the file as much as necessary
 #
 
+# IDE CMake profiles (for example CLion's default "Debug" profile) may run
+# without a toolchain file. Fall back to the repository's ARM toolchain so the
+# build cannot accidentally pick the host compiler. Presets still take
+# precedence because they set CMAKE_TOOLCHAIN_FILE on the command line.
+if(NOT CMAKE_TOOLCHAIN_FILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gcc-arm-none-eabi.cmake")
+    set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gcc-arm-none-eabi.cmake"
+            CACHE FILEPATH "STM32 ARM toolchain file" FORCE)
+endif()
+
+
 # Setup compiler settings
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
