@@ -1,10 +1,7 @@
-//
-// Created by kZ_Yi on 2026/12/24.
-//
+#pragma once
 
-#ifndef HEAVY_CHASSISAPP_H
-#define HEAVY_CHASSISAPP_H
-
-
-
-#endif //HEAVY_CHASSISAPP_H
+namespace ChassisApp {
+bool Init() noexcept;
+void Loop() noexcept;
+void Tick() noexcept;
+}

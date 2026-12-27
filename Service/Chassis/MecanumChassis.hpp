@@ -12,9 +12,11 @@
  * 有意不建模。
  *
  * @note
- * 调用 Init() 前先填写私有物理常量。任一项为 0 或非法时，底盘保持未使能，
- * Tick() 持续下发零力矩。单电机力矩和功率限制不在本类内；请在 Tick() 之后
- * 调用 PowerLimit::Apply，与 OmniChassis 参考实现一致。
+ * 调用 init() 前先填写私有物理常量。轮径、轴距、轮距、质量、减速比和传动
+ * 效率必须为正；偏航转动惯量可以为 0，此时禁用偏航角加速度前馈。必要参数
+ * 为 0 或非法时，底盘保持未使能，tick() 持续下发零力矩。单电机力矩和功率
+ * 限制不在本类内；请在 tick() 之后调用 PowerLimit::Apply，与 OmniChassis
+ * 参考实现一致。
  */
 #pragma once
 
@@ -26,7 +28,7 @@
 
 class MecanumChassis {
 public:
-    enum class Wheel_ID : std::uint8_t {
+    enum class WheelId : std::uint8_t {
         FL = 1, ///< 左前
         BL = 4, ///< 左后
         BR = 3, ///< 右后
@@ -39,14 +41,15 @@ public:
     MecanumChassis(Motor& m1, Motor& m2, Motor& m3, Motor& m4,
                    std::array<std::int8_t, 4> motor_signs) noexcept;
 
-    void Init() noexcept;
-    void Tick() noexcept; // 以 1 kHz 调用，位于电机组发送命令之前。
+    void init() noexcept;
+    void tick() noexcept; // 以 1 kHz 调用，位于电机组发送命令之前。
 
     // 右手车体系：+x 向前、+y 向左、+z 向上；偏航逆时针为正。
-    bool SetTarget(float vx_mps, float vy_mps, float wz_rad_s) noexcept;
+    bool setTarget(float vx_mps, float vy_mps, float wz_rad_s) noexcept;
     // 可选的惯量前馈。后三个参数是车体速度分量对时间的导数；
-    // 三参数重载将这三个目标加速度置零。
-    bool SetTarget(float vx_mps, float vy_mps, float wz_rad_s,
+    // 三参数重载将这三个目标加速度置零。偏航惯量为 0 时，偏航角加速度前馈
+    // 按 0 处理。
+    bool setTarget(float vx_mps, float vy_mps, float wz_rad_s,
                    float ax_mps2, float ay_mps2, float alpha_rad_s2) noexcept;
 
     struct Odometry {
@@ -62,28 +65,27 @@ public:
 
     // 车体速度环 PID。输出为广义力：N 和 N·m。
     // 初值沿用 OmniChassis 参考实现，物理常量填好后必须针对本车重新调参。
-    PositionalPID vx_pid_{50, 80, 0.0001, 0.02, dt_s_, 100};
-    PositionalPID vy_pid_{50, 80, 0.0001, 0.02, dt_s_, 100};
-    PositionalPID wz_pid_{30, 60, 0.0001, 0.02, dt_s_, 100};
+    PositionalPID vx_pid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID vy_pid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID wz_pid_{30, 60, 0.0001, 0.02, kDtS, 100};
 
 private:
     [[nodiscard]] static bool parametersValid() noexcept;
 
-    static constexpr float dt_s_ = 0.001f;
-    static constexpr std::uint32_t offline_timeout_ms_ = 500;
+    static constexpr float kDtS = 0.001f;
+    static constexpr std::uint32_t kOfflineTimeoutMs = 500;
 
-    // TODO: 待填：实测物理参数。全部为 0 时底盘保持未使能。
-    static constexpr float wheel_radius_m_ = 0.0f;
-    static constexpr float wheelbase_m_ = 0.0f;          // 前轴到后轴的整车轴距
-    static constexpr float track_width_m_ = 0.0f;        // 左右轮中心线的整车轮距
-    static constexpr float mass_kg_ = 0.0f;
-    static constexpr float yaw_inertia_kg_m2_ = 0.0f;    // 绕质心竖轴
-    static constexpr float gear_ratio_ = 0.0f;           // 电机转数 / 车轮转数
-    // 自制减速器的机械效率，不是电机电气效率。
-    static constexpr float transmission_efficiency_ = 0.0f;
+    // 物理参数。kYawInertiaKgM2 为 0 时禁用偏航角加速度前馈。
+    static constexpr float kWheelRadiusM = 0.075f;
+    static constexpr float kWheelbaseM = 0.351f;            // 前轴到后轴的整车轴距（轮轴距）
+    static constexpr float kTrackWidthM = 0.465f;           // 左右轮中心线的整车轮距（轮间距）
+    static constexpr float kMassKg = 35.0f;
+    static constexpr float kYawInertiaKgM2 = 0.0f;          // 绕质心竖轴；0 = 暂不启用偏航加速度前馈
+    static constexpr float kGearRatio = 268.0f / 17.0f;     // 电机转数 / 车轮转数
+    static constexpr float kTransmissionEfficiency = 0.95f; // 减速器的机械效率(估算)
 
-    static_assert(dt_s_ > 0.0f, "dt_s_ 必须为正");
-    static_assert(offline_timeout_ms_ > 0U, "offline_timeout_ms_ 必须为正");
+    static_assert(kDtS > 0.0f, "kDtS 必须为正");
+    static_assert(kOfflineTimeoutMs > 0U, "kOfflineTimeoutMs 必须为正");
 
     std::array<Motor*, 4> motors_;
     const std::array<std::int8_t, 4> motor_signs_;

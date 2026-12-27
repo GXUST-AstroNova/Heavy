@@ -26,7 +26,7 @@ using Body = std::array<float, 3>;
 // [FL, BL, BR, FR]。刚体运动时轮速满足：
 // FL - BL - BR + FR = 0。同一方向也是力矩零空间，
 // 改变轮端力矩而不会改变车体广义力。
-constexpr Wheels compatibility{1.0f, -1.0f, -1.0f, 1.0f};
+constexpr Wheels kCompatibility{1.0f, -1.0f, -1.0f, 1.0f};
 
 Wheels completeWheelSpeeds(Wheels speed, unsigned mask) noexcept {
     if (std::popcount(mask) != 3)
@@ -39,8 +39,8 @@ Wheels completeWheelSpeeds(Wheels speed, unsigned mask) noexcept {
         float sum = 0.0f;
         for (unsigned i = 0; i < speed.size(); ++i)
             if (i != missing)
-                sum += compatibility[i] * speed[i];
-        speed[missing] = -sum / compatibility[missing];
+                sum += kCompatibility[i] * speed[i];
+        speed[missing] = -sum / kCompatibility[missing];
         break;
     }
     return speed;
@@ -80,9 +80,9 @@ Wheels distributeWheelTorque(const Body& wrench, float radius, float k,
             continue;
 
         // 保持车体广义力不变，同时把缺失轮的力矩压到零。
-        const float lambda = -torque[missing] / compatibility[missing];
+        const float lambda = -torque[missing] / kCompatibility[missing];
         for (unsigned i = 0; i < torque.size(); ++i)
-            torque[i] += lambda * compatibility[i];
+            torque[i] += lambda * kCompatibility[i];
         torque[missing] = 0.0f;
         break;
     }
@@ -95,17 +95,17 @@ MecanumChassis::MecanumChassis(Motor& m1, Motor& m2, Motor& m3, Motor& m4,
     : motors_{&m1, &m2, &m3, &m4}, motor_signs_(motor_signs) {}
 
 bool MecanumChassis::parametersValid() noexcept {
-    return std::isfinite(wheel_radius_m_) && wheel_radius_m_ > 0.0f &&
-           std::isfinite(wheelbase_m_) && wheelbase_m_ > 0.0f &&
-           std::isfinite(track_width_m_) && track_width_m_ > 0.0f &&
-           std::isfinite(mass_kg_) && mass_kg_ > 0.0f &&
-           std::isfinite(yaw_inertia_kg_m2_) && yaw_inertia_kg_m2_ > 0.0f &&
-           std::isfinite(gear_ratio_) && gear_ratio_ > 0.0f &&
-           std::isfinite(transmission_efficiency_) && transmission_efficiency_ > 0.0f &&
-           transmission_efficiency_ <= 1.0f;
+    return std::isfinite(kWheelRadiusM) && kWheelRadiusM > 0.0f &&
+           std::isfinite(kWheelbaseM) && kWheelbaseM > 0.0f &&
+           std::isfinite(kTrackWidthM) && kTrackWidthM > 0.0f &&
+           std::isfinite(kMassKg) && kMassKg > 0.0f &&
+           std::isfinite(kYawInertiaKgM2) && kYawInertiaKgM2 >= 0.0f &&
+           std::isfinite(kGearRatio) && kGearRatio > 0.0f &&
+           std::isfinite(kTransmissionEfficiency) && kTransmissionEfficiency > 0.0f &&
+           kTransmissionEfficiency <= 1.0f;
 }
 
-void MecanumChassis::Init() noexcept {
+void MecanumChassis::init() noexcept {
     IrqGuard guard;
     target_ = {};
     enabled_ = {};
@@ -126,11 +126,11 @@ void MecanumChassis::Init() noexcept {
     }
 }
 
-bool MecanumChassis::SetTarget(float vx_mps, float vy_mps, float wz_rad_s) noexcept {
-    return SetTarget(vx_mps, vy_mps, wz_rad_s, 0.0f, 0.0f, 0.0f);
+bool MecanumChassis::setTarget(float vx_mps, float vy_mps, float wz_rad_s) noexcept {
+    return setTarget(vx_mps, vy_mps, wz_rad_s, 0.0f, 0.0f, 0.0f);
 }
 
-bool MecanumChassis::SetTarget(float vx_mps, float vy_mps, float wz_rad_s,
+bool MecanumChassis::setTarget(float vx_mps, float vy_mps, float wz_rad_s,
                                float ax_mps2, float ay_mps2,
                                float alpha_rad_s2) noexcept {
     if (!std::isfinite(vx_mps) || !std::isfinite(vy_mps) || !std::isfinite(wz_rad_s) ||
@@ -143,7 +143,7 @@ bool MecanumChassis::SetTarget(float vx_mps, float vy_mps, float wz_rad_s,
     return true;
 }
 
-void MecanumChassis::Tick() noexcept {
+void MecanumChassis::tick() noexcept {
     std::array<float, 6> target;
     std::array<MotorFeedback, 4> feedback;
     std::uint32_t now;
@@ -170,10 +170,10 @@ void MecanumChassis::Tick() noexcept {
     for (unsigned i = 0; i < motors_.size(); ++i) {
         const auto& sample = feedback[i];
         if (!enabled_[i] || !sample.valid || !std::isfinite(sample.velocity_rad_s) ||
-            now - sample.last_rx_ms > offline_timeout_ms_)
+            now - sample.last_rx_ms > kOfflineTimeoutMs)
             continue;
 
-        const float wheel_speed = sample.velocity_rad_s * motor_signs_[i] / gear_ratio_;
+        const float wheel_speed = sample.velocity_rad_s * motor_signs_[i] / kGearRatio;
         if (!std::isfinite(wheel_speed))
             continue;
         mask |= 1u << i;
@@ -192,11 +192,11 @@ void MecanumChassis::Tick() noexcept {
     Body observed{};
     const unsigned online = static_cast<unsigned>(std::popcount(mask));
     if (online >= 3) {
-        const float k = 0.5f * (wheelbase_m_ + track_width_m_);
+        const float k = 0.5f * (kWheelbaseM + kTrackWidthM);
         const Wheels complete = completeWheelSpeeds(speed, mask);
-        observed = forwardKinematics(complete, wheel_radius_m_, k);
+        observed = forwardKinematics(complete, kWheelRadiusM, k);
 
-        const Body feedforward = bodyFeedforward(target, mass_kg_, yaw_inertia_kg_m2_);
+        const Body feedforward = bodyFeedforward(target, kMassKg, kYawInertiaKgM2);
         const Body wrench{
             feedforward[0] + vx_pid_.Calculate(target[0], observed[0]),
             feedforward[1] + vy_pid_.Calculate(target[1], observed[1]),
@@ -204,10 +204,10 @@ void MecanumChassis::Tick() noexcept {
 
         if (std::isfinite(wrench[0]) && std::isfinite(wrench[1]) &&
             std::isfinite(wrench[2]))
-            torque = distributeWheelTorque(wrench, wheel_radius_m_, k, mask);
+            torque = distributeWheelTorque(wrench, kWheelRadiusM, k, mask);
     }
 
-    const float wheel_to_motor = 1.0f / (gear_ratio_ * transmission_efficiency_);
+    const float wheel_to_motor = 1.0f / (kGearRatio * kTransmissionEfficiency);
     for (unsigned i = 0; i < motors_.size(); ++i) {
         const float motor_torque = torque[i] * motor_signs_[i] * wheel_to_motor;
         motors_[i]->setTorque(std::isfinite(motor_torque) ? motor_torque : 0.0f);

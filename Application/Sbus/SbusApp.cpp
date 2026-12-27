@@ -3,7 +3,7 @@
 #include "uart_bsp.h"
 
 namespace {
-constexpr std::uint32_t retry_interval_ms = 500U;
+constexpr std::uint32_t kRetryIntervalMs = 500U;
 }
 
 SbusApp::SbusApp(UART_HandleTypeDef* uart) noexcept : receiver_{uart} {}
@@ -18,12 +18,12 @@ void SbusApp::init() noexcept {
     }
     started_ = receiver_.init();
     last_attempt_ms_ = HAL_GetTick();
-    if (started_) last_attempt_ms_ -= retry_interval_ms;
+    if (started_) last_attempt_ms_ -= kRetryIntervalMs;
 }
 
 void SbusApp::loop() noexcept {
     const auto* port = uart_bsp::Get(port_id_);
-    if (!port || HAL_GetTick() - last_attempt_ms_ < retry_interval_ms) return;
+    if (!port || HAL_GetTick() - last_attempt_ms_ < kRetryIntervalMs) return;
 
     if (!started_) {
         if (uart_bsp::Restore_Raw(port->handle)) started_ = receiver_.init();
