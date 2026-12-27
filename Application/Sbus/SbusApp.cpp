@@ -6,17 +6,17 @@ namespace {
 constexpr std::uint32_t kRetryIntervalMs = 500U;
 }
 
-SbusApp::SbusApp(UART_HandleTypeDef* uart) noexcept : receiver_{uart} {}
+SbusApp::SbusApp(UART_HandleTypeDef* uart) noexcept : Receiver_{uart} {}
 
 void SbusApp::init() noexcept {
     for (std::uint8_t id = 0; id < uart_bsp::kMaxPorts; ++id) {
         const auto* port = uart_bsp::Get(id);
-        if (port && port->ctx == &receiver_) {
+        if (port && port->ctx == &Receiver_) {
             port_id_ = id;
             break;
         }
     }
-    started_ = receiver_.init();
+    started_ = Receiver_.init();
     last_attempt_ms_ = HAL_GetTick();
     if (started_) last_attempt_ms_ -= kRetryIntervalMs;
 }
@@ -26,14 +26,14 @@ void SbusApp::loop() noexcept {
     if (!port || HAL_GetTick() - last_attempt_ms_ < kRetryIntervalMs) return;
 
     if (!started_) {
-        if (uart_bsp::Restore_Raw(port->handle)) started_ = receiver_.init();
+        if (uart_bsp::Restore_Raw(port->handle)) started_ = Receiver_.init();
         last_attempt_ms_ = HAL_GetTick();
         return;
     }
 
     {
-        IrqGuard guard;
-        if (receiver_.snapshot().ready) try_hard_recovery_ = false;
+        IrqGuard Guard;
+        if (Receiver_.snapshot().ready) try_hard_recovery_ = false;
         if (!uart_bsp::Port_Error_Pending(port->id) &&
             !port->is_stale(port->ctx, HAL_GetTick())) return;
         uart_bsp::Port_Clear_Pending(port->id);
@@ -46,5 +46,5 @@ void SbusApp::loop() noexcept {
 }
 
 RcSnapshot SbusApp::snapshot() const noexcept {
-    return receiver_.snapshot();
+    return Receiver_.snapshot();
 }

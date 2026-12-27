@@ -65,9 +65,9 @@ public:
 
     // 车体速度环 PID。输出为广义力：N 和 N·m。
     // 初值沿用 OmniChassis 参考实现，物理常量填好后必须针对本车重新调参。
-    PositionalPID vx_pid_{50, 80, 0.0001, 0.02, kDtS, 100};
-    PositionalPID vy_pid_{50, 80, 0.0001, 0.02, kDtS, 100};
-    PositionalPID wz_pid_{30, 60, 0.0001, 0.02, kDtS, 100};
+    PositionalPID VxPid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID VyPid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID WzPid_{30, 60, 0.0001, 0.02, kDtS, 100};
 
 private:
     [[nodiscard]] static bool parametersValid() noexcept;
@@ -93,5 +93,5 @@ private:
     unsigned previous_mask_{};
     // [vx, vy, wz, dvx/dt, dvy/dt, dwz/dt]，车体系。
     std::array<float, 6> target_{};
-    Odometry odometry_{};
+    Odometry Odometry_{};
 };

@@ -11,7 +11,7 @@ public:
     [[nodiscard]] RcSnapshot snapshot() const noexcept;
 
 private:
-    Sbus receiver_;
+    Sbus Receiver_;
     std::uint32_t last_attempt_ms_{};
     std::uint8_t port_id_ = 0xFFU;
     bool started_{};

@@ -106,14 +106,14 @@ bool MecanumChassis::parametersValid() noexcept {
 }
 
 void MecanumChassis::init() noexcept {
-    IrqGuard guard;
+    IrqGuard Guard;
     target_ = {};
     enabled_ = {};
     previous_mask_ = 0;
-    odometry_ = {};
-    vx_pid_.Reset();
-    vy_pid_.Reset();
-    wz_pid_.Reset();
+    Odometry_ = {};
+    VxPid_.Reset();
+    VyPid_.Reset();
+    WzPid_.Reset();
 
     bool signs_valid = true;
     for (const auto sign : motor_signs_)
@@ -138,7 +138,7 @@ bool MecanumChassis::setTarget(float vx_mps, float vy_mps, float wz_rad_s,
         !std::isfinite(alpha_rad_s2))
         return false;
 
-    IrqGuard guard;
+    IrqGuard Guard;
     target_ = {vx_mps, vy_mps, wz_rad_s, ax_mps2, ay_mps2, alpha_rad_s2};
     return true;
 }
@@ -148,7 +148,7 @@ void MecanumChassis::tick() noexcept {
     std::array<MotorFeedback, 4> feedback;
     std::uint32_t now;
     {
-        IrqGuard guard;
+        IrqGuard Guard;
         target = target_;
         for (unsigned i = 0; i < motors_.size(); ++i)
             feedback[i] = motors_[i]->feedback();
@@ -158,9 +158,9 @@ void MecanumChassis::tick() noexcept {
     if (!parametersValid()) {
         for (auto* motor : motors_)
             motor->setTorque(0.0f);
-        IrqGuard guard;
-        odometry_ = {};
-        odometry_.sample_time_ms = now;
+        IrqGuard Guard;
+        Odometry_ = {};
+        Odometry_.sample_time_ms = now;
         return;
     }
 
@@ -182,9 +182,9 @@ void MecanumChassis::tick() noexcept {
     }
 
     if (mask != previous_mask_) {
-        vx_pid_.Reset();
-        vy_pid_.Reset();
-        wz_pid_.Reset();
+        VxPid_.Reset();
+        VyPid_.Reset();
+        WzPid_.Reset();
         previous_mask_ = mask;
     }
 
@@ -198,9 +198,9 @@ void MecanumChassis::tick() noexcept {
 
         const Body feedforward = bodyFeedforward(target, kMassKg, kYawInertiaKgM2);
         const Body wrench{
-            feedforward[0] + vx_pid_.Calculate(target[0], observed[0]),
-            feedforward[1] + vy_pid_.Calculate(target[1], observed[1]),
-            feedforward[2] + wz_pid_.Calculate(target[2], observed[2])};
+            feedforward[0] + VxPid_.Calculate(target[0], observed[0]),
+            feedforward[1] + VyPid_.Calculate(target[1], observed[1]),
+            feedforward[2] + WzPid_.Calculate(target[2], observed[2])};
 
         if (std::isfinite(wrench[0]) && std::isfinite(wrench[1]) &&
             std::isfinite(wrench[2]))
@@ -214,17 +214,17 @@ void MecanumChassis::tick() noexcept {
     }
 
     {
-        IrqGuard guard;
-        odometry_.sample_time_ms = now;
-        odometry_.valid = online >= 3;
-        odometry_.oldest_rx_age_ms = online >= 3 ? oldest_age_ms : 0U;
-        odometry_.vx_mps = online >= 3 ? observed[0] : 0.0f;
-        odometry_.vy_mps = online >= 3 ? observed[1] : 0.0f;
-        odometry_.wz_rad_s = online >= 3 ? observed[2] : 0.0f;
+        IrqGuard Guard;
+        Odometry_.sample_time_ms = now;
+        Odometry_.valid = online >= 3;
+        Odometry_.oldest_rx_age_ms = online >= 3 ? oldest_age_ms : 0U;
+        Odometry_.vx_mps = online >= 3 ? observed[0] : 0.0f;
+        Odometry_.vy_mps = online >= 3 ? observed[1] : 0.0f;
+        Odometry_.wz_rad_s = online >= 3 ? observed[2] : 0.0f;
     }
 }
 
 MecanumChassis::Odometry MecanumChassis::odometry() const noexcept {
-    IrqGuard guard;
-    return odometry_;
+    IrqGuard Guard;
+    return Odometry_;
 }

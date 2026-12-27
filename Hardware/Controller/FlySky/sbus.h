@@ -3,12 +3,12 @@
 //
 // 上游：FS-i6 遥控器 + iA6B 接收机（已刷 10 通道 SBUS 固件）。
 // 协议：Futaba SBUS —— 100000 baud / 8 数据位 / 偶校验 / 2 停止位 / 反相 TTL。
-//       本机 SBUS 已由板上硬件反相器转成正相，接 UART5_RX (PB12)。
+//       本机 SBUS 已由板上硬件反相器转成正相，接 UART5_RX (PD2)。
 //
 // ---------------------------------------------------------------------------
 // 硬件与 CubeMX 侧（参数全部由 MX_UART5_Init() 生成，本类不改配置）
 // ---------------------------------------------------------------------------
-//   UART5: PB12 = UART5_RX (AF8)，PC12 = UART5_TX
+//   UART5: PD2 = UART5_RX (AF8)，PC12 = UART5_TX
 //          BaudRate = 100000，WordLength = UART_WORDLENGTH_9B（9B + 偶校验 = 8 数据位），
 //          Parity = UART_PARITY_EVEN，StopBits = UART_STOPBITS_2
 //   DMA  : DMA1_Stream0 <- DMAMUX UART5_RX，外设->内存，BYTE/BYTE，
@@ -45,7 +45,7 @@
 //   byte1..22  : 16 通道 x 11 bit，LSB 在前（176 bit = 22 字节）
 //   byte23     : bit0 = ch17，bit1 = ch18，bit2 = 丢帧，bit3 = 失控
 //   byte24     : 0x00 帧尾
-//   通道值 172 = -100%，992 = 中位，1811 = +100%（标准量程）
+//   通道值约 242 = -100%，1024 = 中位，1802 = +100%（本机 FlySky 实测口径，与下方 kRaw* 常量一致）
 //
 // snapshot().channels 保存一帧的 16 个原始槽位，前 10 路为此接收机的实时通道。
 // channel(0) 读取第一路的归一化值，snapshot().failsafe 读取帧内失控标志。

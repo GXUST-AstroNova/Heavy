@@ -1,7 +1,7 @@
 //
 // 富斯 FS-iA6B SBUS 接收解码实现
 //
-// 接收链路：UART5 (PB12/RX) -> DMA1_Stream0 -> IDLE 中断 -> uart_bsp 分发 ->
+// 接收链路：UART5 (PD2/RX) -> DMA1_Stream0 -> IDLE 中断 -> uart_bsp 分发 ->
 //           本类 onRxEvent。回调处理顺序与 RM25 application.c:412-435 的
 //           DR16 完全一致。
 //
@@ -230,8 +230,8 @@ bool Sbus::recoverHard() noexcept {
 bool Sbus::isStale(uint32_t now_ms) const noexcept {
     // 首次上电从未收到帧时，以最近一次 arm 的时刻作为起点；
     // 否则接收机静默时永远不进入恢复。
-    const auto frame = snapshot();
-    const uint32_t last = frame.count ? frame.last_update_tick : boot_tick_;
+    const auto Frame = snapshot();
+    const uint32_t last = Frame.count ? Frame.last_update_tick : boot_tick_;
     return (now_ms - last) >= kStaleMs;
 }
 
