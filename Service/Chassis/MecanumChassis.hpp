@@ -27,10 +27,10 @@
 class MecanumChassis {
 public:
     enum class Wheel_ID : std::uint8_t {
-        FL = 0, ///< 左前
-        BL = 1, ///< 左后
-        BR = 2, ///< 右后
-        FR = 3, ///< 右前
+        FL = 1, ///< 左前
+        BL = 4, ///< 左后
+        BR = 3, ///< 右后
+        FR = 2, ///< 右前
     };
 
     // 左前、左后、右后、右前。
