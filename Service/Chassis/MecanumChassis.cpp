@@ -46,12 +46,14 @@ Wheels completeWheelSpeeds(Wheels speed, unsigned mask) noexcept {
     return speed;
 }
 
+// 标准 X 型麦轮（轮序 FL、BL、BR、FR），+x 前、+y 左、+z 逆时针：
+// w = (vx - vy - k*wz, vx + vy - k*wz, vx - vy + k*wz, vx + vy + k*wz) / r。
 Body forwardKinematics(const Wheels& speed, float radius, float k) noexcept {
     const float quarter_radius = radius * 0.25f;
     return {
         quarter_radius * (speed[0] + speed[1] + speed[2] + speed[3]),
-        quarter_radius * (-speed[0] - speed[1] + speed[2] + speed[3]),
-        radius / (4.0f * k) * (-speed[0] + speed[1] - speed[2] + speed[3])};
+        quarter_radius * (-speed[0] + speed[1] - speed[2] + speed[3]),
+        radius / (4.0f * k) * (-speed[0] - speed[1] + speed[2] + speed[3])};
 }
 
 Body bodyFeedforward(const std::array<float, 6>& target, float mass,
@@ -68,8 +70,8 @@ Wheels distributeWheelTorque(const Body& wrench, float radius, float k,
     const float yaw = wrench[2] / k;
     Wheels torque{
         quarter_radius * (wrench[0] - wrench[1] - yaw),
-        quarter_radius * (wrench[0] - wrench[1] + yaw),
         quarter_radius * (wrench[0] + wrench[1] - yaw),
+        quarter_radius * (wrench[0] - wrench[1] + yaw),
         quarter_radius * (wrench[0] + wrench[1] + yaw)};
 
     if (std::popcount(mask) != 3)

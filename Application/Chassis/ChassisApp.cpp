@@ -14,15 +14,15 @@
 namespace {
 // 遥控通道使用 0 基下标：左摇杆平移，右摇杆水平转向。
 // 通道对应：CH1(0) 转向，CH2(1) 前进，CH4(3) 横移，CH10(9) 解锁。
-// CH9 归一化值需大于 kArmThreshold 才允许驱动，实测拨杆低位约 240、高位约 1800。
-constexpr std::size_t kForwardChannel = 1;
-constexpr std::size_t kStrafeChannel = 0;
-constexpr std::size_t kYawChannel = 3;
-constexpr std::size_t kArmChannel = 9;
+// CH10 归一化值需大于 kArmThreshold 才允许驱动，实测拨杆低位约 240、高位约 1800。
+constexpr std::size_t kForwardChannel   = 1;
+constexpr std::size_t kStrafeChannel    = 3;
+constexpr std::size_t kYawChannel       = 0;
+constexpr std::size_t kArmChannel       = 9;
 
-constexpr float kArmThreshold = 0.25f;
-constexpr float kMaxLinearSpeedMps = 1.0f;
-constexpr float kMaxYawRateRadS = 1.5f;
+constexpr float kArmThreshold           = 0.25f;
+constexpr float kMaxLinearSpeedMps      = 1.0f;
+constexpr float kMaxYawRateRadS         = 1.5f;
 
 struct Device {
     M3508 FrontLeftMotor{&hfdcan1,
