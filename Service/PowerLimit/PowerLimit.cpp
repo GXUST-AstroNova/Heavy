@@ -7,8 +7,8 @@
 
 namespace power_limit {
 namespace {
-constexpr float kLimitW = 100.0f;
-constexpr float kMarginW = 5.0f;
+constexpr float kLimitW = 50.0f;   // 额定功率上限
+constexpr float kMarginW = 5.0f;   // 安全余量，空超电时有效预算 45W
 constexpr std::uint32_t kFeedbackTimeoutMs = 500;
 constexpr double kAmpPerRaw = 20.0 / 16384;
 

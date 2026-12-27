@@ -110,6 +110,8 @@ bool MecanumChassis::parametersValid() noexcept {
 void MecanumChassis::init() noexcept {
     IrqGuard Guard;
     target_ = {};
+    external_yaw_rate_rad_s_ = 0.0f;
+    external_yaw_rate_valid_ = false;
     enabled_ = {};
     previous_mask_ = 0;
     Odometry_ = {};
@@ -145,15 +147,25 @@ bool MecanumChassis::setTarget(float vx_mps, float vy_mps, float wz_rad_s,
     return true;
 }
 
+void MecanumChassis::setYawRateFeedback(float wz_rad_s, bool valid) noexcept {
+    IrqGuard Guard;
+    external_yaw_rate_valid_ = valid && std::isfinite(wz_rad_s);
+    external_yaw_rate_rad_s_ = external_yaw_rate_valid_ ? wz_rad_s : 0.0f;
+}
+
 void MecanumChassis::tick() noexcept {
     std::array<float, 6> target;
     std::array<MotorFeedback, 4> feedback;
     std::uint32_t now;
+    float external_yaw_rate = 0.0f;
+    bool external_yaw_valid = false;
     {
         IrqGuard Guard;
         target = target_;
         for (unsigned i = 0; i < motors_.size(); ++i)
             feedback[i] = motors_[i]->feedback();
+        external_yaw_rate = external_yaw_rate_rad_s_;
+        external_yaw_valid = external_yaw_rate_valid_;
         now = HAL_GetTick();
     }
 
@@ -199,10 +211,11 @@ void MecanumChassis::tick() noexcept {
         observed = forwardKinematics(complete, kWheelRadiusM, k);
 
         const Body feedforward = bodyFeedforward(target, kMassKg, kYawInertiaKgM2);
+        const float yaw_rate_feedback = external_yaw_valid ? external_yaw_rate : observed[2];
         const Body wrench{
             feedforward[0] + VxPid_.Calculate(target[0], observed[0]),
             feedforward[1] + VyPid_.Calculate(target[1], observed[1]),
-            feedforward[2] + WzPid_.Calculate(target[2], observed[2])};
+            feedforward[2] + WzPid_.Calculate(target[2], yaw_rate_feedback)};
 
         if (std::isfinite(wrench[0]) && std::isfinite(wrench[1]) &&
             std::isfinite(wrench[2]))

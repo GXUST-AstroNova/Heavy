@@ -51,6 +51,9 @@ public:
     // 按 0 处理。
     bool setTarget(float vx_mps, float vy_mps, float wz_rad_s,
                    float ax_mps2, float ay_mps2, float alpha_rad_s2) noexcept;
+    // 可选的外部偏航角速度反馈（例如 BMI088 的 gyro z）。valid=false 时回退到
+    // 轮速解算的 yaw rate；该反馈只替换 yaw 速度环的测量值，不改变 Odometry。
+    void setYawRateFeedback(float wz_rad_s, bool valid) noexcept;
 
     struct Odometry {
         float vx_mps{};                 // +x 向前
@@ -67,7 +70,7 @@ public:
     // 初值沿用 OmniChassis 参考实现，物理常量填好后必须针对本车重新调参。
     PositionalPID VxPid_{50, 80, 0.0001, 0.02, kDtS, 100};
     PositionalPID VyPid_{50, 80, 0.0001, 0.02, kDtS, 100};
-    PositionalPID WzPid_{30, 60, 0.0001, 0.02, kDtS, 100};
+    PositionalPID WzPid_{30, 60, 0.0001, 0.1, kDtS, 100};
 
 private:
     [[nodiscard]] static bool parametersValid() noexcept;
@@ -76,13 +79,13 @@ private:
     static constexpr std::uint32_t kOfflineTimeoutMs = 500;
 
     // 物理参数。kYawInertiaKgM2 为 0 时禁用偏航角加速度前馈。
-    static constexpr float kWheelRadiusM = 0.075f;
-    static constexpr float kWheelbaseM = 0.351f;            // 前轴到后轴的整车轴距（轮轴距）
-    static constexpr float kTrackWidthM = 0.465f;           // 左右轮中心线的整车轮距（轮间距）
-    static constexpr float kMassKg = 35.0f;
-    static constexpr float kYawInertiaKgM2 = 0.0f;          // 绕质心竖轴；0 = 暂不启用偏航加速度前馈
-    static constexpr float kGearRatio = 268.0f / 17.0f;     // 电机转数 / 车轮转数
-    static constexpr float kTransmissionEfficiency = 0.95f; // 减速器的机械效率(估算)
+    static constexpr float kWheelRadiusM                = 0.075f;
+    static constexpr float kWheelbaseM                  = 0.351f;             // 前轴到后轴的整车轴距（轮轴距）
+    static constexpr float kTrackWidthM                 = 0.465f;             // 左右轮中心线的整车轮距（轮间距）
+    static constexpr float kMassKg                      = 35.0f;
+    static constexpr float kYawInertiaKgM2              = 0.0f;               // 绕质心竖轴；0 = 暂不启用偏航加速度前馈
+    static constexpr float kGearRatio                   = 268.0f / 17.0f;     // 电机转数 / 车轮转数
+    static constexpr float kTransmissionEfficiency      = 0.95f;              // 减速器的机械效率(估算)
 
     static_assert(kDtS > 0.0f, "kDtS 必须为正");
     static_assert(kOfflineTimeoutMs > 0U, "kOfflineTimeoutMs 必须为正");
@@ -93,5 +96,7 @@ private:
     unsigned previous_mask_{};
     // [vx, vy, wz, dvx/dt, dvy/dt, dwz/dt]，车体系。
     std::array<float, 6> target_{};
+    float external_yaw_rate_rad_s_{};
+    bool external_yaw_rate_valid_{};
     Odometry Odometry_{};
 };
