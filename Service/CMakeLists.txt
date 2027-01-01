@@ -2,6 +2,7 @@ add_subdirectory(Btb)
 add_subdirectory(Fusion_Service)
 add_subdirectory(Referee)
 add_subdirectory(Chassis)
+add_subdirectory(Lift)
 target_sources(
         ${CMAKE_PROJECT_NAME}
         PRIVATE

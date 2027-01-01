@@ -27,9 +27,14 @@ public:
     [[nodiscard]] bool init(DmCanMode mode = DmCanMode::BusDefault) noexcept;
     // Permanently suppress new TX frames from this instance; feedback remains active.
     void setObserveOnly() noexcept;
+    // 未使能时发送一帧零力矩 MIT 查询，促使问询式反馈返回；不改变使能状态。
+    // 已使能、未注册或处于 observe-only 时返回 false。
+    bool pollFeedback() noexcept;
     bool enable() noexcept override;
     bool disable() noexcept override;
     bool clearFault() noexcept;
+    // 最近一次反馈报文首字节的高 4 位（DM 的 ERR/状态字段）。
+    [[nodiscard]] std::uint8_t lastStatus() const noexcept;
     bool setTorque(float torque_nm) noexcept override;
     bool setMit(const MitTarget& target) noexcept;
     bool setTorqueLimit(float limit_nm) noexcept;  // clamps only the feed-forward command
@@ -74,5 +79,6 @@ private:
     float last_position_rad_{};
     bool enabled_{};
     bool observe_only_{};
+    std::uint8_t last_status_{};
 };
 

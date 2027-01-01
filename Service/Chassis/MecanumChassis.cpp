@@ -153,6 +153,43 @@ void MecanumChassis::setYawRateFeedback(float wz_rad_s, bool valid) noexcept {
     external_yaw_rate_rad_s_ = external_yaw_rate_valid_ ? wz_rad_s : 0.0f;
 }
 
+bool MecanumChassis::applyOpenLoopYawTorque(float yaw_torque_nm) noexcept {
+    if (!parametersValid() || !std::isfinite(yaw_torque_nm)) {
+        for (auto* motor : motors_)
+            motor->setTorque(0.0f);
+        return false;
+    }
+
+    bool all_enabled = true;
+    for (const auto enabled : enabled_)
+        all_enabled = all_enabled && enabled;
+    if (!all_enabled) {
+        for (auto* motor : motors_)
+            motor->setTorque(0.0f);
+        return false;
+    }
+
+    const float k = 0.5f * (kWheelbaseM + kTrackWidthM);
+    const Wheels wheel_torque =
+        distributeWheelTorque(Body{0.0f, 0.0f, yaw_torque_nm}, kWheelRadiusM, k, 0b1111U);
+    const float wheel_to_motor = 1.0f / (kGearRatio * kTransmissionEfficiency);
+    for (unsigned i = 0; i < motors_.size(); ++i) {
+        const float motor_torque = wheel_torque[i] * motor_signs_[i] * wheel_to_motor;
+        motors_[i]->setTorque(std::isfinite(motor_torque) ? motor_torque : 0.0f);
+    }
+    return true;
+}
+
+void MecanumChassis::resetController() noexcept {
+    IrqGuard Guard;
+    target_ = {};
+    external_yaw_rate_rad_s_ = 0.0f;
+    external_yaw_rate_valid_ = false;
+    VxPid_.Reset();
+    VyPid_.Reset();
+    WzPid_.Reset();
+}
+
 void MecanumChassis::tick() noexcept {
     std::array<float, 6> target;
     std::array<MotorFeedback, 4> feedback;

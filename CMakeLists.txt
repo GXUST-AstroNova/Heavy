@@ -53,6 +53,7 @@ add_subdirectory(Application)
 add_subdirectory(Tools)
 add_subdirectory(Hardware)
 add_subdirectory(Service)
+add_subdirectory(Test)
 
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE

@@ -55,6 +55,12 @@ public:
     // 轮速解算的 yaw rate；该反馈只替换 yaw 速度环的测量值，不改变 Odometry。
     void setYawRateFeedback(float wz_rad_s, bool valid) noexcept;
 
+    // 测试/开环用：绕过速度环和功率限制，直接下发纯 yaw 力矩。
+    // 不更新 Odometry；调用者负责在之后调用 DjiMotorGroup::sendAll()。
+    bool applyOpenLoopYawTorque(float yaw_torque_nm) noexcept;
+    // 测试接管/释放时清空目标、PID 积分和外部 yaw 反馈。
+    void resetController() noexcept;
+
     struct Odometry {
         float vx_mps{};                 // +x 向前
         float vy_mps{};                 // +y 向左

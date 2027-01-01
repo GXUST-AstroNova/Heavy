@@ -38,6 +38,8 @@ bool sendJointTorque(float joint_nm) {
 
 `setMit({position_rad, velocity_rad_s, kp, kd, torque_ff_nm})` 和 `setTorque()` 只更新目标。每拍分别调用 `DmMotor::sendAll()` 和 `DjiMotorGroup::sendAll()`，重新提交对应品牌的当前目标，返回本次尝试和成功入队的 CAN 帧数。使能、失能、清故障操作单独检查返回值。M3508 的 `resetAccumulatedAngle()` 立即将软件累计角归零。
 
+达妙电机的反馈是问询式的：上电后必须先收到一条 ID 匹配的 CAN 帧才会返回状态，否则没有周期性反馈。未使能时可用 `DmMotor::pollFeedback()` 发送一帧零力矩 MIT 查询来取得状态，再等待有效反馈后设置保持目标并使能；不要在反馈尚未到达时直接等待 `sendAll()`，`sendAll()` 会跳过未使能的电机。
+
 ## 传感器
 
 用 `Bmi088 BoardImu(&hspi2)` 构造板载 IMU，也可传入第二个参数 `Bmi088::Config`。上电调用 `BoardImu.init()`，成功返回 `true`。节拍中调用 `BoardImu.start()`，上一帧仍在传输或等待提交时返回 `StartResult::Skipped`。SPI2 DMA 串联读取加速度、温度和角速度，主循环调用 `BoardImu.process()`，仅 `ProcessResult::Updated` 表示发布了一帧新数据。

@@ -255,6 +255,17 @@ SECTIONS
       __ram_d2_end__ = .;
   } > RAM_D2
 
+  /* yaw inertia test log in RAM_D1. NOLOAD: the test writes it at runtime;
+     the debugger reads it through the g_yaw_test_log symbol / section range. */
+  .test_log (NOLOAD) : ALIGN(32)
+  {
+      __test_log_start__ = .;
+      KEEP(*(.test_log))
+      KEEP(*(.test_log*))
+      . = ALIGN(32);
+      __test_log_end__ = .;
+  } > RAM_D1
+
   /* Remove information from the standard libraries */
   /DISCARD/ :
   {

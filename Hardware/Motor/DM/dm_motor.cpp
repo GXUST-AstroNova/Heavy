@@ -89,6 +89,13 @@ bool DmMotor::specialCommand(uint8_t opcode) noexcept {
     return registration_ && motor_can::enqueue(bus_, registration_->command_id, bytes, registration_->fd_brs);
 }
 
+bool DmMotor::pollFeedback() noexcept {
+    IrqGuard Guard;
+    if (!registration_ || observe_only_ || enabled_) return false;
+    if (!cacheTarget(MitTarget{}, torque_limit_)) return false;
+    return motor_can::enqueue(bus_, registration_->command_id, payload_, registration_->fd_brs);
+}
+
 bool DmMotor::enable() noexcept {
     IrqGuard Guard;
     if (!specialCommand(0xfc)) return false;
@@ -106,6 +113,11 @@ bool DmMotor::disable() noexcept {
 bool DmMotor::clearFault() noexcept {
     IrqGuard Guard;
     return specialCommand(0xfb);
+}
+
+std::uint8_t DmMotor::lastStatus() const noexcept {
+    IrqGuard Guard;
+    return last_status_;
 }
 
 bool DmMotor::setTorque(float torque_nm) noexcept {
@@ -172,6 +184,7 @@ bool DmMotor::dispatch(FDCAN_HandleTypeDef* bus, uint16_t feedback_id,
 }
 
 void DmMotor::receive(const motor_can::Payload& data) noexcept {
+    last_status_ = static_cast<std::uint8_t>(data[0] >> 4);
     const float position = decode((data[1] << 8) | data[2], kPMax, 65535);
     if (Feedback_.valid) {
         // Unwrap the native MIT position range before folding any mechanical turn.

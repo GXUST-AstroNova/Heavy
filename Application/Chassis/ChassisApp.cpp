@@ -3,7 +3,10 @@
 #include "MecanumChassis.hpp"
 #include "PowerLimit/PowerLimit.hpp"
 #include "SbusApp.hpp"
+#include "ChassisYawInertiaTest.hpp"
+#include "LiftTestApp.hpp"
 #include "bmi088.h"
+#include "dm_motor.hpp"
 #include "fdcan.h"
 #include "main.h"
 #include "m3508.hpp"
@@ -16,22 +19,16 @@
 
 namespace {
 // 遥控通道使用 0 基下标：左摇杆平移，右摇杆水平转向。
-// 通道对应：CH1(0) 转向，CH2(1) 前进，CH4(3) 横移，CH9(8) 低/高量程，CH10(9) 解锁。
+// 通道对应：CH1(0) 转向，CH2(1) 前进，CH4(3) 横移，CH10(9) 解锁。
 // CH10 归一化值需大于 kArmThreshold 才允许驱动，实测拨杆低位约 240、高位约 1800。
-// CH9 只作手动量程开关，不按当前速度自动切换。
 constexpr std::size_t kForwardChannel   = 1;
 constexpr std::size_t kStrafeChannel    = 3;
 constexpr std::size_t kYawChannel       = 0;
-constexpr std::size_t kRangeChannel     = 8;
 constexpr std::size_t kArmChannel       = 9;
 
 constexpr float kArmThreshold           = 0.25f;
-constexpr float kRangeThreshold         = 0.25f;
-constexpr float kLowMaxLinearSpeedMps   = 1.0f;
-constexpr float kLowMaxYawRateRadS      = 1.5f;
 constexpr float kMaxLinearSpeedMps      = 5.0f;
 constexpr float kMaxYawRateRadS         = 10.0f;
-constexpr float kRangeBlendTauS         = 0.1f;
 constexpr float kControlPeriodS         = 0.001f; // TIM7 tick 周期
 
 // BMI088 gyro z：先按车体偏航轴取 Z，符号在装调时确认。
@@ -45,6 +42,7 @@ constexpr float kGyroYawFilterTauS               = 0.005f; // 约 30 Hz 一阶�
 constexpr float kStationaryLinearMps             = 0.02f;
 constexpr float kStationaryYawRateRadS           = 0.02f;
 constexpr std::uint32_t kOdometryFreshMs         = 50U;
+constexpr std::uint32_t kTestMotorTimeoutMs      = 50U;
 
 struct Device {
     M3508 FrontLeftMotor{&hfdcan1,
@@ -66,7 +64,7 @@ struct Device {
     float GyroYawRateRadS{};
     float GyroCalibrationSumRadS{};
     std::uint32_t GyroCalibrationSamples{};
-    float RangeBlend{};
+    bool TestTakeover{};
 };
 
 Device& devices() noexcept {
@@ -94,7 +92,10 @@ bool ChassisApp::Init() noexcept {
     DeviceInstance.GyroYawRateRadS = 0.0f;
     DeviceInstance.GyroCalibrationSumRadS = 0.0f;
     DeviceInstance.GyroCalibrationSamples = 0U;
-    DeviceInstance.RangeBlend = 0.0f;
+    DeviceInstance.TestTakeover = false;
+    yaw_test::YawInertiaTest::instance().init();
+    if (!LiftTestApp::Init())
+        return false;
     return true;
 }
 
@@ -113,31 +114,75 @@ void ChassisApp::Tick() noexcept {
     const std::uint32_t now_ms = HAL_GetTick();
     const RcSnapshot Snapshot = DeviceInstance.Receiver.snapshot();
 
+    // CH7 已改作升降状态的前腿位，原 yaw 惯性测试的 CH7 触发停用。
+    const bool test_rc_ok = Snapshot.usable(yaw_test::kTriggerChannel, now_ms);
+    const bool test_trigger_high = false;
+    const bool test_imu_ok =
+        DeviceInstance.ImuReady && DeviceInstance.Imu.online(kImuTimeoutMs);
+    ImuFeedback TestImuSample{};
+    if (test_imu_ok)
+        TestImuSample = DeviceInstance.Imu.feedback();
+
+    const M3508Feedback TestFrontLeft = DeviceInstance.FrontLeftMotor.feedback();
+    const M3508Feedback TestBackLeft = DeviceInstance.BackLeftMotor.feedback();
+    const M3508Feedback TestBackRight = DeviceInstance.BackRightMotor.feedback();
+    const M3508Feedback TestFrontRight = DeviceInstance.FrontRightMotor.feedback();
+    const auto feedbackFresh = [now_ms](const M3508Feedback& feedback) noexcept {
+        return feedback.valid && (now_ms - feedback.last_rx_ms) <= kTestMotorTimeoutMs;
+    };
+    const bool test_motors_ok = feedbackFresh(TestFrontLeft) &&
+                                feedbackFresh(TestBackLeft) &&
+                                feedbackFresh(TestBackRight) &&
+                                feedbackFresh(TestFrontRight);
+
+    yaw_test::Input test_input{};
+    test_input.now_ms = now_ms;
+    test_input.rc_ok = test_rc_ok;
+    test_input.trigger_high = test_trigger_high;
+    test_input.imu_ok = test_imu_ok;
+    test_input.motors_ok = test_motors_ok;
+    test_input.gyro_z_rad_s =
+        test_imu_ok ? (TestImuSample.gyro_rad_s[kGyroYawAxis] * kGyroYawSign) : 0.0f;
+    test_input.motor_torque_nm = {TestFrontLeft.torque_nm, TestBackLeft.torque_nm,
+                                  TestBackRight.torque_nm, TestFrontRight.torque_nm};
+
+    const yaw_test::Output test_output =
+        yaw_test::YawInertiaTest::instance().tick(test_input);
+    if (test_output.take_over) {
+        if (!DeviceInstance.TestTakeover) {
+            DeviceInstance.TestTakeover = true;
+            DeviceInstance.Chassis.resetController();
+        }
+        LiftTestApp::Suspend();
+        (void)DeviceInstance.Chassis.applyOpenLoopYawTorque(test_output.yaw_torque_nm);
+        (void)DjiMotorGroup::sendAll();
+        (void)DmMotor::sendAll();
+        return;
+    }
+    if (DeviceInstance.TestTakeover) {
+        DeviceInstance.TestTakeover = false;
+        DeviceInstance.Chassis.resetController();
+    }
+
     const bool arm_usable = Snapshot.usable(kArmChannel, now_ms);
     const bool armed = arm_usable && Snapshot.normalised(kArmChannel) > kArmThreshold;
 
-    // CH9 只手动选择低/高速度量程；量程通道不可用时退回低量程。
-    const bool range_usable = Snapshot.usable(kRangeChannel, now_ms);
-    const float range_target =
-        (range_usable && Snapshot.normalised(kRangeChannel) > kRangeThreshold) ? 1.0f : 0.0f;
-    const float range_alpha = 1.0f - std::exp(-kControlPeriodS / kRangeBlendTauS);
-    DeviceInstance.RangeBlend += (range_target - DeviceInstance.RangeBlend) * range_alpha;
-    const float linear_speed_limit =
-        kLowMaxLinearSpeedMps +
-        (kMaxLinearSpeedMps - kLowMaxLinearSpeedMps) * DeviceInstance.RangeBlend;
-    const float yaw_rate_limit =
-        kLowMaxYawRateRadS + (kMaxYawRateRadS - kLowMaxYawRateRadS) * DeviceInstance.RangeBlend;
-
+    float forward_normalised = 0.0f;
     float vx_mps    = 0.0f;
     float vy_mps    = 0.0f;
     float wz_rad_s  = 0.0f;
     if (armed) {
-        vx_mps      = Snapshot.normalised(kForwardChannel) * linear_speed_limit;
-        vy_mps      = -Snapshot.normalised(kStrafeChannel) * linear_speed_limit;
-        wz_rad_s    = -Snapshot.normalised(kYawChannel) * yaw_rate_limit;
+        forward_normalised = Snapshot.normalised(kForwardChannel);
+        vx_mps      = forward_normalised * kMaxLinearSpeedMps;
+        vy_mps      = -Snapshot.normalised(kStrafeChannel) * kMaxLinearSpeedMps;
+        wz_rad_s    = -Snapshot.normalised(kYawChannel) * kMaxYawRateRadS;
+        // 升降机构非“未升起”时禁用原底盘转向，保留平移。
+        if (LiftTestApp::DrivingEnabled()) {
+            wz_rad_s = 0.0f;
+        }
     }
 
-    // 只有未解锁且里程计确认静止时才做零偏标定，避免把车体运动当成陀螺零偏。
+    // 只有未解锁且里程计确认静止时才做零偏标定
     const MecanumChassis::Odometry ChassisOdometry = DeviceInstance.Chassis.odometry();
     const bool odometry_fresh =
         ChassisOdometry.valid && (now_ms - ChassisOdometry.sample_time_ms) <= kOdometryFreshMs;
@@ -196,5 +241,7 @@ void ChassisApp::Tick() noexcept {
                              &DeviceInstance.BackLeftMotor,
                              &DeviceInstance.BackRightMotor,
                              &DeviceInstance.FrontRightMotor, {});
+    LiftTestApp::Tick(Snapshot, now_ms, armed, forward_normalised);
     (void)DjiMotorGroup::sendAll();
+    (void)DmMotor::sendAll();
 }
