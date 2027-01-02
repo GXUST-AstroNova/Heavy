@@ -40,6 +40,31 @@ bool sendJointTorque(float joint_nm) {
 
 达妙电机的反馈是问询式的：上电后必须先收到一条 ID 匹配的 CAN 帧才会返回状态，否则没有周期性反馈。未使能时可用 `DmMotor::pollFeedback()` 发送一帧零力矩 MIT 查询来取得状态，再等待有效反馈后设置保持目标并使能；不要在反馈尚未到达时直接等待 `sendAll()`，`sendAll()` 会跳过未使能的电机。
 
+## 板间通信（FDCAN3）
+
+FDCAN3 预留给另一块控制板，当前继续保持经典 CAN、1 Mbps、标准 11 位 ID；`Application_Init`
+已调用 `can_bus::start(&hfdcan3)`。通用经典帧接口：
+
+```cpp
+// 注册接收：回调在 FDCAN 接收中断上下文执行，id 必须精确匹配。
+can_bus::subscribeClassic(&hfdcan3, 0x300, context, callback);
+// 发送：classic CAN，0~8 字节。
+const std::array<std::uint8_t, 8> frame{};
+(void)can_bus::enqueueClassic(&hfdcan3, 0x301, frame);
+```
+
+- 只处理标准帧、数据帧、经典 CAN、0~8 字节；回调拿到的长度是实际 DLC。
+- `FDCAN3` 当前的总线过滤器是 `can_bus::start()` 配置的接受全部；订阅表按 `(总线, ID)`
+  精确匹配，必须避开电机/电调 ID。
+- 回调运行在中断中，不要在其中阻塞或发送大量日志。
+- 现有 `BtbService` 要求 CAN FD + BRS，而 FDCAN3 当前是经典 CAN 1 Mbps，不能直接用于本
+  总线；若改用 Btb，需要两边板子的 FDCAN3 同时改为 CAN FD 并保持帧格式/位时序一致。
+- 当前 CH9 中/高挡遥控转发使用 `0x310～0x313` 四个 ID（见
+  [RcLink 协议](../Service/RcLink/README.md)），板间其他消息不要再占用这四个 ID。
+
+另一端 Heavy_Arm 的 `ArmApp` 已预留 `chassis_can=&hfdcan3`，后续需在两侧共同实现
+`RcLink` 的接收解析。
+
 ## 传感器
 
 用 `Bmi088 BoardImu(&hspi2)` 构造板载 IMU，也可传入第二个参数 `Bmi088::Config`。上电调用 `BoardImu.init()`，成功返回 `true`。节拍中调用 `BoardImu.start()`，上一帧仍在传输或等待提交时返回 `StartResult::Skipped`。SPI2 DMA 串联读取加速度、温度和角速度，主循环调用 `BoardImu.process()`，仅 `ProcessResult::Updated` 表示发布了一帧新数据。

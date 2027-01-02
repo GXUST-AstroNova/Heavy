@@ -7,7 +7,9 @@
 
 
 void Application_Init() {
-    if (!can_bus::start(&hfdcan1) || !can_bus::start(&hfdcan2) || !ChassisApp::Init()){
+    // FDCAN3 预留给另一块控制板：经典 CAN，1 Mbps，标准 11 位帧。
+    if (!can_bus::start(&hfdcan1) || !can_bus::start(&hfdcan2) ||
+        !can_bus::start(&hfdcan3) || !ChassisApp::Init()) {
         Error_Handler();
     }
 }

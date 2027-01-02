@@ -5,8 +5,15 @@
 
 namespace can_bus {
 using FdReceiver = void (*)(void*, std::span<const uint8_t>) noexcept;
+using ClassicReceiver = void (*)(void*, std::span<const uint8_t>) noexcept;
 bool subscribeFd(FDCAN_HandleTypeDef& bus, uint32_t id, void* context, FdReceiver receive) noexcept;
 void unsubscribeFd(void* context) noexcept;
+// 经典 CAN（标准 11 位 ID，0~8 字节）板间通信入口。回调在接收中断上下文执行。
+bool subscribeClassic(FDCAN_HandleTypeDef& bus, uint32_t id, void* context,
+                      ClassicReceiver receive) noexcept;
+void unsubscribeClassic(void* context) noexcept;
+bool enqueueClassic(FDCAN_HandleTypeDef& bus, uint32_t id,
+                    std::span<const uint8_t> data) noexcept;
 uint32_t txSlots(FDCAN_HandleTypeDef& bus) noexcept;
 // Buffer holds a full FD element. Length is the padded wire length.
 bool enqueueFd(FDCAN_HandleTypeDef& bus, uint32_t id, std::span<const uint8_t, 64> buffer,

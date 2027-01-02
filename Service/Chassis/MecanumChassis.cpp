@@ -56,6 +56,15 @@ Body forwardKinematics(const Wheels& speed, float radius, float k) noexcept {
         radius / (4.0f * k) * (-speed[0] - speed[1] + speed[2] + speed[3])};
 }
 
+// 四个轮缘的目标线速度（m/s），轮序 FL、BL、BR、FR。
+Wheels inverseKinematicsWheelLinear(const std::array<float, 6>& target,
+                                    float k) noexcept {
+    const float vx = target[0];
+    const float vy = target[1];
+    const float yaw = k * target[2];
+    return {vx - vy - yaw, vx + vy - yaw, vx - vy + yaw, vx + vy + yaw};
+}
+
 Body bodyFeedforward(const std::array<float, 6>& target, float mass,
                      float yaw_inertia) noexcept {
     return {
@@ -107,17 +116,40 @@ bool MecanumChassis::parametersValid() noexcept {
            kTransmissionEfficiency <= 1.0f;
 }
 
+void MecanumChassis::resetBodyPids() noexcept {
+    VxPid_.Reset();
+    VyPid_.Reset();
+    WzPid_.Reset();
+}
+
+void MecanumChassis::resetWheelPids() noexcept {
+    WheelFLPid_.Reset();
+    WheelBLPid_.Reset();
+    WheelBRPid_.Reset();
+    WheelFRPid_.Reset();
+}
+
+void MecanumChassis::resetWheelPid(unsigned index) noexcept {
+    switch (index) {
+    case 0U: WheelFLPid_.Reset(); break;
+    case 1U: WheelBLPid_.Reset(); break;
+    case 2U: WheelBRPid_.Reset(); break;
+    case 3U: WheelFRPid_.Reset(); break;
+    default: break;
+    }
+}
+
 void MecanumChassis::init() noexcept {
     IrqGuard Guard;
     target_ = {};
     external_yaw_rate_rad_s_ = 0.0f;
     external_yaw_rate_valid_ = false;
+    per_wheel_speed_ = false;
     enabled_ = {};
     previous_mask_ = 0;
     Odometry_ = {};
-    VxPid_.Reset();
-    VyPid_.Reset();
-    WzPid_.Reset();
+    resetBodyPids();
+    resetWheelPids();
 
     bool signs_valid = true;
     for (const auto sign : motor_signs_)
@@ -180,14 +212,21 @@ bool MecanumChassis::applyOpenLoopYawTorque(float yaw_torque_nm) noexcept {
     return true;
 }
 
+void MecanumChassis::setPerWheelSpeedControl(bool enabled) noexcept {
+    IrqGuard Guard;
+    if (enabled == per_wheel_speed_) return;
+    per_wheel_speed_ = enabled;
+    resetBodyPids();
+    resetWheelPids();
+}
+
 void MecanumChassis::resetController() noexcept {
     IrqGuard Guard;
     target_ = {};
     external_yaw_rate_rad_s_ = 0.0f;
     external_yaw_rate_valid_ = false;
-    VxPid_.Reset();
-    VyPid_.Reset();
-    WzPid_.Reset();
+    resetBodyPids();
+    resetWheelPids();
 }
 
 void MecanumChassis::tick() noexcept {
@@ -196,6 +235,7 @@ void MecanumChassis::tick() noexcept {
     std::uint32_t now;
     float external_yaw_rate = 0.0f;
     bool external_yaw_valid = false;
+    bool per_wheel_speed = false;
     {
         IrqGuard Guard;
         target = target_;
@@ -203,6 +243,7 @@ void MecanumChassis::tick() noexcept {
             feedback[i] = motors_[i]->feedback();
         external_yaw_rate = external_yaw_rate_rad_s_;
         external_yaw_valid = external_yaw_rate_valid_;
+        per_wheel_speed = per_wheel_speed_;
         now = HAL_GetTick();
     }
 
@@ -233,9 +274,12 @@ void MecanumChassis::tick() noexcept {
     }
 
     if (mask != previous_mask_) {
-        VxPid_.Reset();
-        VyPid_.Reset();
-        WzPid_.Reset();
+        if (!per_wheel_speed) resetBodyPids();
+        for (unsigned i = 0; i < motors_.size(); ++i) {
+            if (((mask ^ previous_mask_) & (1u << i)) != 0U) {
+                resetWheelPid(i);
+            }
+        }
         previous_mask_ = mask;
     }
 
@@ -247,16 +291,39 @@ void MecanumChassis::tick() noexcept {
         const Wheels complete = completeWheelSpeeds(speed, mask);
         observed = forwardKinematics(complete, kWheelRadiusM, k);
 
-        const Body feedforward = bodyFeedforward(target, kMassKg, kYawInertiaKgM2);
-        const float yaw_rate_feedback = external_yaw_valid ? external_yaw_rate : observed[2];
-        const Body wrench{
-            feedforward[0] + VxPid_.Calculate(target[0], observed[0]),
-            feedforward[1] + VyPid_.Calculate(target[1], observed[1]),
-            feedforward[2] + WzPid_.Calculate(target[2], yaw_rate_feedback)};
+        if (per_wheel_speed) {
+            // 升起工况：四轮各自跟踪轮缘速度，不再把轮速抽象成车体速度环。
+            const Wheels target_wheel_linear =
+                inverseKinematicsWheelLinear(target, k);
+            for (unsigned i = 0; i < motors_.size(); ++i) {
+                if ((mask & (1u << i)) == 0U) continue;
+                const float feedback_linear_mps = speed[i] * kWheelRadiusM;
+                float force_n = 0.0f;
+                switch (i) {
+                case 0U: force_n = WheelFLPid_.Calculate(
+                                   target_wheel_linear[0], feedback_linear_mps); break;
+                case 1U: force_n = WheelBLPid_.Calculate(
+                                   target_wheel_linear[1], feedback_linear_mps); break;
+                case 2U: force_n = WheelBRPid_.Calculate(
+                                   target_wheel_linear[2], feedback_linear_mps); break;
+                case 3U: force_n = WheelFRPid_.Calculate(
+                                   target_wheel_linear[3], feedback_linear_mps); break;
+                default: break;
+                }
+                torque[i] = force_n * kWheelRadiusM;
+            }
+        } else {
+            const Body feedforward = bodyFeedforward(target, kMassKg, kYawInertiaKgM2);
+            const float yaw_rate_feedback = external_yaw_valid ? external_yaw_rate : observed[2];
+            const Body wrench{
+                feedforward[0] + VxPid_.Calculate(target[0], observed[0]),
+                feedforward[1] + VyPid_.Calculate(target[1], observed[1]),
+                feedforward[2] + WzPid_.Calculate(target[2], yaw_rate_feedback)};
 
-        if (std::isfinite(wrench[0]) && std::isfinite(wrench[1]) &&
-            std::isfinite(wrench[2]))
-            torque = distributeWheelTorque(wrench, kWheelRadiusM, k, mask);
+            if (std::isfinite(wrench[0]) && std::isfinite(wrench[1]) &&
+                std::isfinite(wrench[2]))
+                torque = distributeWheelTorque(wrench, kWheelRadiusM, k, mask);
+        }
     }
 
     const float wheel_to_motor = 1.0f / (kGearRatio * kTransmissionEfficiency);

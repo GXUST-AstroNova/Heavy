@@ -9,7 +9,7 @@
  * 轮序为左前、左后、右后、右前，与 PowerLimit::Apply 一致。车体系为
  * +x 向前、+y 向左、+z 向上，偏航逆时针为正。运动学按标准 X 型滚子布置。
  * 逆动力学前馈只包含平移质量和偏航转动惯量；轮毂、转子惯量和轮端阻尼
- * 有意不建模。
+ * 有意不建模。升起工况可切换为四轮独立轮速 PID（见 setPerWheelSpeedControl）。
  *
  * @note
  * 调用 init() 前先填写私有物理常量。轮径、轴距、轮距、质量、减速比和传动
@@ -58,6 +58,10 @@ public:
     // 测试/开环用：绕过速度环和功率限制，直接下发纯 yaw 力矩。
     // 不更新 Odometry；调用者负责在之后调用 DjiMotorGroup::sendAll()。
     bool applyOpenLoopYawTorque(float yaw_torque_nm) noexcept;
+    // 升起工况：关闭车体 Vx/Vy/Wz 抽象速度环和惯量前馈，改为四个轮子各自
+    // 的轮速 PID（目标为轮缘线速度 m/s，输出为轮缘驱动力 N）。
+    // 进入/退出或反馈轮集合变化时清对应 PID；不改变 Odometry 和发送点。
+    void setPerWheelSpeedControl(bool enabled) noexcept;
     // 测试接管/释放时清空目标、PID 积分和外部 yaw 反馈。
     void resetController() noexcept;
 
@@ -77,9 +81,18 @@ public:
     PositionalPID VxPid_{50, 80, 0.0001, 0.02, kDtS, 100};
     PositionalPID VyPid_{50, 80, 0.0001, 0.02, kDtS, 100};
     PositionalPID WzPid_{30, 60, 0.0001, 0.1, kDtS, 100};
+    // 升起工况四轮独立速度环。输入是轮缘线速度 m/s，输出是轮缘驱动力 N；
+    // 初值沿用底盘速度环的量纲，需按实车分别整定。
+    PositionalPID WheelFLPid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID WheelBLPid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID WheelBRPid_{50, 80, 0.0001, 0.02, kDtS, 100};
+    PositionalPID WheelFRPid_{50, 80, 0.0001, 0.02, kDtS, 100};
 
 private:
     [[nodiscard]] static bool parametersValid() noexcept;
+    void resetBodyPids() noexcept;
+    void resetWheelPids() noexcept;
+    void resetWheelPid(unsigned index) noexcept;
 
     static constexpr float kDtS = 0.001f;
     static constexpr std::uint32_t kOfflineTimeoutMs = 500;
@@ -104,5 +117,6 @@ private:
     std::array<float, 6> target_{};
     float external_yaw_rate_rad_s_{};
     bool external_yaw_rate_valid_{};
+    bool per_wheel_speed_{};
     Odometry Odometry_{};
 };

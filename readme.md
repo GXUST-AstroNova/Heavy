@@ -21,11 +21,11 @@
 | 外设或接口 | 当前配置与支持情况 |
 | --- | --- |
 | 主控 | STM32H723VGT6，Cortex-M7；CubeMX 配置系统时钟为 550 MHz。 |
-| FDCAN1 / FDCAN3 | 配置为经典 CAN，1 Mbps；应用示例启动两条总线。 |
+| FDCAN1 / FDCAN3 | 配置为经典 CAN，1 Mbps；FDCAN1 用于底盘/升降轮电机，FDCAN3 预留给板间通信。 |
 | FDCAN2 | 配置为 CAN FD + BRS，仲裁段 1 Mbps、数据段 5 Mbps；应用示例使用该总线控制达妙电机。 |
 | BMI088 | 提供驱动；SPI2 配置为主机并使用收发 DMA，配置了加速度计和陀螺仪片选及中断引脚。 |
 | W25Q Flash | 提供驱动；OCTOSPI2 配置为四线模式。 |
-| 遥控器 | 提供 FlySky SBUS 接收支持；UART5 配置为 100000 baud、偶校验、2 位停止位，并配置接收 DMA。 |
+| 遥控器 | 提供 FlySky SBUS 接收支持；UART5 配置为 100000 baud、偶校验、2 位停止位，并配置接收 DMA。CH9 低=本车底盘、中/高=经 FDCAN3 转发遥控，高挡额外允许航向电机点动和旋转电机恒速逆时针旋转；高挡下 CH8 高时将旋转电机反向卸弹。 |
 | 串口调试 | UART9 配置为 921600 baud，收发均配置 DMA；当前示例用于 VOFA。UART7、USART1、USART3、USART10 也已配置。 |
 | LED 与蜂鸣器 | 提供 WS2812 和 PWM 蜂鸣器组件；SPI6 配置为仅发送主机，TIM3 CH4 与 TIM12 CH2 配置为 PWM 输出。 |
 | USB | CubeMX 配置了 USB Device CDC 和全速设备接口。 |
@@ -82,7 +82,7 @@ Dm_02_Bsp_V2.ioc CubeMX 工程配置
 
 ## 使用与调试
 
-应用入口位于 [Application.cpp](Application/Application.cpp)。当前示例初始化 FDCAN1、FDCAN2、FDCAN3，启用一台达妙电机，并初始化一台 M3508；TIM7 回调中以 1 kHz 更新控制目标、发送电机命令和 VOFA 数据。实际接线、电机 ID、总线参数和控制逻辑应按设备调整。
+应用入口位于 [Application.cpp](Application/Application.cpp)。当前应用启动 FDCAN1、FDCAN2、FDCAN3：FDCAN1/2 用于底盘与升降电机，FDCAN3 预留给另一块控制板的经典 CAN 通信；TIM7 回调中以 1 kHz 更新控制目标并发送电机命令。实际接线、电机 ID、总线参数和板间协议应按设备调整。
 
 **上电前请检查应用中的电机使能和控制代码、接线及供电。** 电机接口、帧格式、初始化顺序和实机验收要点见 [硬件接口说明](Hardware/README.md)。
 

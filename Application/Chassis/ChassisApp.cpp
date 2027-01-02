@@ -4,7 +4,10 @@
 #include "PowerLimit/PowerLimit.hpp"
 #include "SbusApp.hpp"
 #include "ChassisYawInertiaTest.hpp"
+#include "HeadingApp.hpp"
 #include "LiftTestApp.hpp"
+#include "SpinApp.hpp"
+#include "RcLink.hpp"
 #include "bmi088.h"
 #include "dm_motor.hpp"
 #include "fdcan.h"
@@ -19,14 +22,19 @@
 
 namespace {
 // 遥控通道使用 0 基下标：左摇杆平移，右摇杆水平转向。
-// 通道对应：CH1(0) 转向，CH2(1) 前进，CH4(3) 横移，CH10(9) 解锁。
+// 通道对应：CH1(0) 转向，CH2(1) 前进，CH4(3) 横移，CH8(7) 高挡下的反转卸弹，
+// CH10(9) 解锁。
 // CH10 归一化值需大于 kArmThreshold 才允许驱动，实测拨杆低位约 240、高位约 1800。
 constexpr std::size_t kForwardChannel   = 1;
 constexpr std::size_t kStrafeChannel    = 3;
 constexpr std::size_t kYawChannel       = 0;
+constexpr std::size_t kModeChannel      = 8;  // CH9：低=本车底盘，中=转发，高=转发+航向点动+恒速旋转
 constexpr std::size_t kArmChannel       = 9;
 
 constexpr float kArmThreshold           = 0.25f;
+constexpr float kModeThreshold          = 0.25f;
+constexpr float kModeDeadband           = 0.02f;
+constexpr std::uint32_t kModeDebounceMs = 20U;
 constexpr float kMaxLinearSpeedMps      = 5.0f;
 constexpr float kMaxYawRateRadS         = 10.0f;
 constexpr float kControlPeriodS         = 0.001f; // TIM7 tick 周期
@@ -44,6 +52,15 @@ constexpr float kStationaryYawRateRadS           = 0.02f;
 constexpr std::uint32_t kOdometryFreshMs         = 50U;
 constexpr std::uint32_t kTestMotorTimeoutMs      = 50U;
 
+enum class ControlMode : std::uint8_t {
+    Unknown,
+    Low,
+    Mid,
+    High,
+};
+// 模式注释：Low 本车控制；Mid 转发；High 转发并允许航向点动和恒速旋转电机，
+// 其中 CH8 高挡选择旋转电机反向（卸弹）。
+
 struct Device {
     M3508 FrontLeftMotor{&hfdcan1,
                          static_cast<std::uint8_t>(MecanumChassis::WheelId::FL)};
@@ -57,7 +74,11 @@ struct Device {
                            FrontRightMotor, {-1, -1, 1, 1}};
     SbusApp Receiver{&huart5};
     Bmi088 Imu{&hspi2};
+    RcLink RcForward{hfdcan3};
 
+    ControlMode RawMode{ControlMode::Unknown};
+    ControlMode Mode{ControlMode::Unknown};
+    std::uint32_t ModeChangeMs{};
     bool ImuReady{};
     bool GyroCalibrated{};
     float GyroBiasRadS{};
@@ -70,6 +91,14 @@ struct Device {
 Device& devices() noexcept {
     static Device Instance;
     return Instance;
+}
+
+ControlMode readControlMode(const RcSnapshot& snapshot, std::uint32_t now_ms) noexcept {
+    if (!snapshot.usable(kModeChannel, now_ms)) return ControlMode::Unknown;
+    const float value = snapshot.normalised(kModeChannel, kModeDeadband);
+    if (value < -kModeThreshold) return ControlMode::Low;
+    if (value > kModeThreshold) return ControlMode::High;
+    return ControlMode::Mid;
 }
 } // 匿名命名空间
 
@@ -93,8 +122,11 @@ bool ChassisApp::Init() noexcept {
     DeviceInstance.GyroCalibrationSumRadS = 0.0f;
     DeviceInstance.GyroCalibrationSamples = 0U;
     DeviceInstance.TestTakeover = false;
+    DeviceInstance.RawMode = ControlMode::Unknown;
+    DeviceInstance.Mode = ControlMode::Unknown;
+    DeviceInstance.ModeChangeMs = 0U;
     yaw_test::YawInertiaTest::instance().init();
-    if (!LiftTestApp::Init())
+    if (!LiftTestApp::Init() || !HeadingApp::Init() || !SpinApp::Init())
         return false;
     return true;
 }
@@ -164,14 +196,29 @@ void ChassisApp::Tick() noexcept {
         DeviceInstance.Chassis.resetController();
     }
 
+    const ControlMode raw_mode = readControlMode(Snapshot, now_ms);
+    if (raw_mode != DeviceInstance.RawMode) {
+        DeviceInstance.RawMode = raw_mode;
+        DeviceInstance.ModeChangeMs = now_ms;
+    }
+    if ((now_ms - DeviceInstance.ModeChangeMs) >= kModeDebounceMs) {
+        DeviceInstance.Mode = raw_mode;
+    }
+    const ControlMode mode = DeviceInstance.Mode;
+    if (mode == ControlMode::Mid || mode == ControlMode::High) {
+        // CH9 中挡或高挡：转发遥控内容，本车底盘/升降保持停止。
+        (void)DeviceInstance.RcForward.send(Snapshot, now_ms);
+    }
+
     const bool arm_usable = Snapshot.usable(kArmChannel, now_ms);
     const bool armed = arm_usable && Snapshot.normalised(kArmChannel) > kArmThreshold;
+    const bool normal_chassis = armed && mode == ControlMode::Low;
 
     float forward_normalised = 0.0f;
     float vx_mps    = 0.0f;
     float vy_mps    = 0.0f;
     float wz_rad_s  = 0.0f;
-    if (armed) {
+    if (normal_chassis) {
         forward_normalised = Snapshot.normalised(kForwardChannel);
         vx_mps      = forward_normalised * kMaxLinearSpeedMps;
         vy_mps      = -Snapshot.normalised(kStrafeChannel) * kMaxLinearSpeedMps;
@@ -235,13 +282,16 @@ void ChassisApp::Tick() noexcept {
     const bool yaw_feedback_valid = imu_online && DeviceInstance.GyroCalibrated;
     DeviceInstance.Chassis.setYawRateFeedback(DeviceInstance.GyroYawRateRadS,
                                              yaw_feedback_valid);
+    DeviceInstance.Chassis.setPerWheelSpeedControl(LiftTestApp::DrivingEnabled());
     (void)DeviceInstance.Chassis.setTarget(vx_mps, vy_mps, wz_rad_s);
     DeviceInstance.Chassis.tick();
     (void)power_limit::Apply(&DeviceInstance.FrontLeftMotor,
                              &DeviceInstance.BackLeftMotor,
                              &DeviceInstance.BackRightMotor,
                              &DeviceInstance.FrontRightMotor, {});
-    LiftTestApp::Tick(Snapshot, now_ms, armed, forward_normalised);
+    LiftTestApp::Tick(Snapshot, now_ms, normal_chassis, vx_mps);
+    HeadingApp::Tick(Snapshot, now_ms, armed && mode == ControlMode::High);
+    SpinApp::Tick(Snapshot, now_ms, armed && mode == ControlMode::High);
     (void)DjiMotorGroup::sendAll();
     (void)DmMotor::sendAll();
 }

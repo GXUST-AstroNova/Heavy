@@ -7,6 +7,7 @@
 #include "fdcan.h"
 #include "main.h"
 #include "m3508.hpp"
+#include "pid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,22 @@ struct Device {
     std::uint8_t deferred_state{};
     float deferred_target_rad{};
     std::uint32_t deferred_since_ms{};
+
+    // 接近轮轮速 PID。目标/反馈都在前进坐标系，单位为电机转子 rad/s；
+    // 输出是前进方向力矩，由 LiftService::setDriveWheelTorques 换到电机方向。
+    PositionalPID ApproachLeftPid{lift_test_config::kApproachWheelSpeedKp,
+                                  lift_test_config::kApproachWheelSpeedKi,
+                                  lift_test_config::kApproachWheelSpeedKd,
+                                  lift_test_config::kApproachWheelSpeedIntegralLimit,
+                                  0.001f, lift_test_config::kMaxWheelTorqueNm};
+    PositionalPID ApproachRightPid{lift_test_config::kApproachWheelSpeedKp,
+                                   lift_test_config::kApproachWheelSpeedKi,
+                                   lift_test_config::kApproachWheelSpeedKd,
+                                   lift_test_config::kApproachWheelSpeedIntegralLimit,
+                                   0.001f, lift_test_config::kMaxWheelTorqueNm};
+    float approach_target_rad_s[2]{};
+    float approach_feedback_rad_s[2]{};
+    float approach_torque_nm[2]{};
 };
 
 constexpr std::uint8_t kLiftStateNotRaised = 0x00U;       // 00
@@ -87,6 +104,59 @@ bool rearRaisedForState(std::uint8_t state) noexcept {
 Device& devices() noexcept {
     static Device Instance;
     return Instance;
+}
+
+void resetApproachWheels(Device& device) noexcept {
+    device.ApproachLeftPid.Reset();
+    device.ApproachRightPid.Reset();
+    device.approach_target_rad_s[0] = 0.0f;
+    device.approach_target_rad_s[1] = 0.0f;
+    device.approach_feedback_rad_s[0] = 0.0f;
+    device.approach_feedback_rad_s[1] = 0.0f;
+    device.approach_torque_nm[0] = 0.0f;
+    device.approach_torque_nm[1] = 0.0f;
+    (void)device.Lift.setDriveWheelTorques(0.0f, 0.0f);
+}
+
+// 任意非未升起状态都启用接近轮速度环；目标线性速度取底盘前进目标。
+void updateApproachWheels(Device& device, std::uint32_t now_ms,
+                          float forward_speed_mps) noexcept {
+    const bool active = device.state_input_ready &&
+                        device.state_code != kLiftStateNotRaised;
+    const M3508Feedback left = device.LeftWheel.feedback();
+    const M3508Feedback right = device.RightWheel.feedback();
+    const bool feedback_fresh =
+        left.valid && right.valid &&
+        std::isfinite(left.velocity_rad_s) && std::isfinite(right.velocity_rad_s) &&
+        (now_ms - left.last_rx_ms) <= lift_test_config::kApproachWheelFeedbackTimeoutMs &&
+        (now_ms - right.last_rx_ms) <= lift_test_config::kApproachWheelFeedbackTimeoutMs;
+    if (!active || !feedback_fresh) {
+        resetApproachWheels(device);
+        return;
+    }
+
+    const float target_rad_s =
+        std::isfinite(forward_speed_mps)
+            ? forward_speed_mps / lift_test_config::kApproachWheelRadiusM *
+                  lift_test_config::kApproachWheelGearRatio
+            : 0.0f;
+    const auto& direction = lift_test_config::kLiftServiceConfig.wheel_direction;
+    const float left_feedback_rad_s =
+        left.velocity_rad_s * static_cast<float>(direction[0]);
+    const float right_feedback_rad_s =
+        right.velocity_rad_s * static_cast<float>(direction[1]);
+    const float left_torque_nm =
+        device.ApproachLeftPid.Calculate(target_rad_s, left_feedback_rad_s);
+    const float right_torque_nm =
+        device.ApproachRightPid.Calculate(target_rad_s, right_feedback_rad_s);
+
+    (void)device.Lift.setDriveWheelTorques(left_torque_nm, right_torque_nm);
+    device.approach_target_rad_s[0] = target_rad_s;
+    device.approach_target_rad_s[1] = target_rad_s;
+    device.approach_feedback_rad_s[0] = left_feedback_rad_s;
+    device.approach_feedback_rad_s[1] = right_feedback_rad_s;
+    device.approach_torque_nm[0] = left_torque_nm;
+    device.approach_torque_nm[1] = right_torque_nm;
 }
 
 // 下发一个组目标。group_code: 0=All, 1=Front, 2=Rear。
@@ -145,6 +215,11 @@ void publishTelemetry(Device& device, std::uint32_t now_ms, bool armed) noexcept
     Telemetry.dm_status[3] = device.RearRightMotor.lastStatus();
     Telemetry.state_code = device.state_code;
     Telemetry.driving_enabled = (device.active && device.state_code != kLiftStateNotRaised) ? 1U : 0U;
+    for (std::size_t i = 0U; i < 2U; ++i) {
+        Telemetry.approach_speed_target_rad_s[i] = device.approach_target_rad_s[i];
+        Telemetry.approach_speed_feedback_rad_s[i] = device.approach_feedback_rad_s[i];
+        Telemetry.approach_torque_nm[i] = device.approach_torque_nm[i];
+    }
 
     for (std::size_t i = 0; i < LiftService::kLegCount; ++i) {
         Telemetry.speed_target_rad_s[i] = Status.speed_target_rad_s[i];
@@ -212,13 +287,14 @@ bool LiftTestApp::Init() noexcept {
     DeviceInstance.deferred_state = 0U;
     DeviceInstance.deferred_target_rad = 0.0f;
     DeviceInstance.deferred_since_ms = 0U;
+    resetApproachWheels(DeviceInstance);
 
     resetTelemetry();
     return true;
 }
 
 void LiftTestApp::Tick(const RcSnapshot& snapshot, std::uint32_t now_ms, bool armed,
-                       float forward_normalised) noexcept {
+                       float forward_speed_mps) noexcept {
     Device& DeviceInstance = devices();
 
     if (!DeviceInstance.service_ready) {
@@ -244,6 +320,7 @@ void LiftTestApp::Tick(const RcSnapshot& snapshot, std::uint32_t now_ms, bool ar
                 DeviceInstance.channel_state_code = 0U;
                 DeviceInstance.state_code = 0U;
                 DeviceInstance.raw_state_change_ms = 0U;
+                resetApproachWheels(DeviceInstance);
                 g_lift_test_telemetry.max_common_extension_mm = 0.0f;
                 for (float& maximum_mm : g_lift_test_telemetry.max_extension_mm) {
                     maximum_mm = 0.0f;
@@ -303,7 +380,7 @@ void LiftTestApp::Tick(const RcSnapshot& snapshot, std::uint32_t now_ms, bool ar
         DeviceInstance.target_valid = false;
         DeviceInstance.applied_valid = false;
         DeviceInstance.deferred_active = false;
-        (void)DeviceInstance.Lift.setDriveTorque(0.0f);
+        resetApproachWheels(DeviceInstance);
     } else {
         DeviceInstance.active = true;
 
@@ -383,15 +460,8 @@ void LiftTestApp::Tick(const RcSnapshot& snapshot, std::uint32_t now_ms, bool ar
                 }
             }
 
-            if (DeviceInstance.state_code != kLiftStateNotRaised) {
-                (void)DeviceInstance.Lift.setDriveTorque(
-                    forward_normalised * lift_test_config::kMaxWheelTorqueNm);
-            } else {
-                (void)DeviceInstance.Lift.setDriveTorque(0.0f);
-            }
-        } else {
-            (void)DeviceInstance.Lift.setDriveTorque(0.0f);
         }
+        updateApproachWheels(DeviceInstance, now_ms, forward_speed_mps);
     }
 
     const bool state_raised = DeviceInstance.state_code == kLiftStateRaised ||
@@ -415,7 +485,7 @@ void LiftTestApp::Suspend() noexcept {
     DeviceInstance.target_valid = false;
     DeviceInstance.applied_valid = false;
     DeviceInstance.deferred_active = false;
-    (void)DeviceInstance.Lift.setDriveTorque(0.0f);
+    resetApproachWheels(DeviceInstance);
     DeviceInstance.Lift.tick();
     publishTelemetry(DeviceInstance, HAL_GetTick(), DeviceInstance.last_armed);
 }

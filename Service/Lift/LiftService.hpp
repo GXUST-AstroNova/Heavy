@@ -4,7 +4,8 @@
  *
  * @details
  * 本类只提供机构原语：四条腿按给定伸出角同步移动，两台 M3508 输出前进/后退力矩。
- * 登阶先后顺序、接触判断、距离判断、接近轮速度环及其启停联锁由后续业务逻辑负责。
+ * 登阶先后顺序、接触判断、距离判断、接近轮速度环及其启停联锁由上层业务逻辑负责；
+ * 本类只接受前进方向力矩（可左右轮独立）并按安装方向输出。
  *
  * 腿序固定为前左、前右、后左、后右。伸出角零点使用 DM 驱动器保存的电机绝对零位，
  * 再叠加各腿固定的软件零点偏置；单位是 DM 输出轴转角（rad），不在本类中换算成直线高度。
@@ -112,6 +113,10 @@ public:
     // 给定车辆前进方向力矩（N·m），同时写给两台 M3508，按安装方向换算并限幅。
     // 本服务不做速度环，也不根据升降位置决定是否允许驱动。
     bool setDriveTorque(float forward_torque_nm) noexcept;
+    // 左右接近轮独立的前进方向力矩（N·m）；左 ID5 在前，右 ID6 在后。
+    // 用于上层分别做轮速 PID；本服务只负责按 wheel_direction 换算和限幅。
+    bool setDriveWheelTorques(float left_forward_torque_nm,
+                              float right_forward_torque_nm) noexcept;
 
     // 停止当前升降移动：四条腿保持最近一次实测位置，接近轮目标清零；不自动失能。
     void stop() noexcept;
@@ -153,6 +158,6 @@ private:
     float reference_rad_{};               // 活动组公共参考位置
     float reference_speed_rad_s_{};       // 公共参考速度
     float sync_error_rad_{};              // 活动组腿间差
-    float wheel_command_nm_{};            // 车辆前进方向的目标力矩
+    std::array<float, kDriveCount> wheel_command_nm_{};  // 左右轮在车辆前进方向的目标力矩
     std::uint32_t lift_generation_{};     // 用于避免 tick 覆盖并发的升降命令
 };

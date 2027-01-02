@@ -12,6 +12,7 @@ struct FdSubscription {
     can_bus::FdReceiver receive;
 };
 std::array<FdSubscription, 8> fd_subscriptions{};
+std::array<FdSubscription, 8> classic_subscriptions{};
 
 bool dispatchFd(FDCAN_HandleTypeDef* bus, const FDCAN_RxHeaderTypeDef& header,
                 const std::array<uint8_t, 64>& buffer) noexcept {
@@ -21,6 +22,21 @@ bool dispatchFd(FDCAN_HandleTypeDef* bus, const FDCAN_RxHeaderTypeDef& header,
     for (const auto& entry : fd_subscriptions) {
         if (entry.bus == bus && entry.id == header.Identifier) {
             entry.receive(entry.context, std::span(buffer).first(can_bus::kFdLengths[header.DataLength]));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool dispatchClassic(FDCAN_HandleTypeDef* bus, const FDCAN_RxHeaderTypeDef& header,
+                     const std::array<uint8_t, 64>& buffer) noexcept {
+    if (header.IdType != FDCAN_STANDARD_ID || header.RxFrameType != FDCAN_DATA_FRAME ||
+        header.FDFormat != FDCAN_CLASSIC_CAN || header.BitRateSwitch != FDCAN_BRS_OFF ||
+        header.DataLength > FDCAN_DLC_BYTES_8) return false;
+    const auto length = can_bus::kFdLengths[header.DataLength];
+    for (const auto& entry : classic_subscriptions) {
+        if (entry.bus == bus && entry.id == header.Identifier) {
+            entry.receive(entry.context, std::span(buffer).first(length));
             return true;
         }
     }
@@ -47,9 +63,10 @@ void drain(FDCAN_HandleTypeDef* bus, uint32_t fifo) noexcept {
     while (HAL_FDCAN_GetRxFifoFillLevel(bus, fifo)) {
         if (HAL_FDCAN_GetRxMessage(bus, fifo, &Header, buffer.data()) != HAL_OK) break;
         if (dispatchFd(bus, Header, buffer)) continue;
-        if (Header.IdType != FDCAN_STANDARD_ID || Header.RxFrameType != FDCAN_DATA_FRAME ||
-            Header.DataLength != FDCAN_DLC_BYTES_8) continue;
+        if (Header.IdType != FDCAN_STANDARD_ID || Header.RxFrameType != FDCAN_DATA_FRAME) continue;
         const bool classic = Header.FDFormat == FDCAN_CLASSIC_CAN && Header.BitRateSwitch == FDCAN_BRS_OFF;
+        if (classic && dispatchClassic(bus, Header, buffer)) continue;
+        if (Header.DataLength != FDCAN_DLC_BYTES_8) continue;
         const bool fd_brs = Header.FDFormat == FDCAN_FD_CAN && Header.BitRateSwitch == FDCAN_BRS_ON;
         motor_can::Payload payload{};
         std::copy_n(buffer.begin(), payload.size(), payload.begin());
@@ -80,6 +97,46 @@ void can_bus::unsubscribeFd(void* context) noexcept {
     for (auto& entry : fd_subscriptions) {
         if (entry.context == context) entry = {};
     }
+}
+
+bool can_bus::subscribeClassic(FDCAN_HandleTypeDef& bus, uint32_t id, void* context,
+                               ClassicReceiver receive) noexcept {
+    if (!context || !receive || id > 0x7ffU) return false;
+    IrqGuard Guard;
+    FdSubscription* freeSlot = nullptr;
+    for (auto& entry : classic_subscriptions) {
+        if ((entry.bus == &bus && entry.id == id) || entry.context == context) {
+            return false;
+        }
+        if (!entry.bus && !freeSlot) freeSlot = &entry;
+    }
+    if (freeSlot) *freeSlot = {&bus, id, context, receive};
+    return freeSlot != nullptr;
+}
+
+void can_bus::unsubscribeClassic(void* context) noexcept {
+    IrqGuard Guard;
+    for (auto& entry : classic_subscriptions) {
+        if (entry.context == context) entry = {};
+    }
+}
+
+bool can_bus::enqueueClassic(FDCAN_HandleTypeDef& bus, uint32_t id,
+                             std::span<const uint8_t> data) noexcept {
+    if (id > 0x7ffU || data.size() > 8U) return false;
+    FDCAN_TxHeaderTypeDef Header{};
+    Header.Identifier = id;
+    Header.IdType = FDCAN_STANDARD_ID;
+    Header.TxFrameType = FDCAN_DATA_FRAME;
+    Header.DataLength = static_cast<uint32_t>(data.size());
+    Header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    Header.BitRateSwitch = FDCAN_BRS_OFF;
+    Header.FDFormat = FDCAN_CLASSIC_CAN;
+    Header.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    std::array<uint8_t, 8> buffer{};
+    std::copy_n(data.begin(), data.size(), buffer.begin());
+    IrqGuard Guard;
+    return HAL_FDCAN_AddMessageToTxFifoQ(&bus, &Header, buffer.data()) == HAL_OK;
 }
 
 uint32_t can_bus::txSlots(FDCAN_HandleTypeDef& bus) noexcept {

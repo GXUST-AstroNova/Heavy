@@ -62,9 +62,9 @@ inline constexpr float kLegPositionKd = 0.0f;
 inline constexpr float kLegVelocityKp = 1.0f + 0.185274655139509f;   // N·m·s/rad
 inline constexpr float kLegVelocityKi = 10.0f + 20.6267612203663f;  // N·m/rad
 inline constexpr float kLegVelocityKd = 0.0f + 0.00041604565872381f;
-inline constexpr float kMaxLegTorqueNm = 6.0f;  // 每腿软件力矩限幅
-inline constexpr float kMaxSpeedRadS = 9.0f;
-inline constexpr float kMaxAccelRadS2 = 45.0f;
+inline constexpr float kMaxLegTorqueNm = 7.5f;  // 每腿软件力矩限幅
+inline constexpr float kMaxSpeedRadS = 9.5f;
+inline constexpr float kMaxAccelRadS2 = 100.0f;
 // 0.05 rad（约 1.65 mm）比实机静态腿间差还小，会把公共参考永久锁死；调试先放宽到约 5 mm。
 inline constexpr float kSyncToleranceRad = 0.15f;
 inline constexpr float kSyncGain = 0.8f;
@@ -72,6 +72,16 @@ inline constexpr float kSyncCorrectionLimitRad = 0.08f;
 inline constexpr float kPositionToleranceRad = 0.02f;
 inline constexpr float kSettleSpeedRadS = 0.03f;
 inline constexpr float kMaxWheelTorqueNm = 0.1f;
+// 接近轮速度环：目标线性速度与底盘前进目标相同，按 M3508 轮速换算。
+// 这里暂按与底盘 M3508 相同的轮径/减速比；若接近轮机械尺寸不同，改这两个值。
+inline constexpr float kApproachWheelRadiusM = 0.075f;
+inline constexpr float kApproachWheelGearRatio = 268.0f / 17.0f;
+// 速度误差单位为电机转子 rad/s；输出为电机力矩 N·m。
+inline constexpr float kApproachWheelSpeedKp = 0.001f;
+inline constexpr float kApproachWheelSpeedKi = 0.005f;
+inline constexpr float kApproachWheelSpeedKd = 0.0f;
+inline constexpr float kApproachWheelSpeedIntegralLimit = 20.0f;
+inline constexpr std::uint32_t kApproachWheelFeedbackTimeoutMs = 50U;
 // 后两腿固定软件零点偏置：目标 0 时后腿比电机绝对零点再伸出 40 mm。
 // 仅改软件零点坐标，不改电机驱动器里保存的零点。
 inline constexpr float kRearZeroOffsetRad = mmToRad(40.0f);

@@ -1,5 +1,7 @@
 add_subdirectory(Chassis)
+add_subdirectory(Heading)
 add_subdirectory(Lift)
+add_subdirectory(Spin)
 add_subdirectory(Sbus)
 target_sources(
         ${CMAKE_PROJECT_NAME}

@@ -223,7 +223,7 @@ bool LiftService::init() noexcept {
         reference_rad_ = 0.0f;
         reference_speed_rad_s_ = 0.0f;
         sync_error_rad_ = 0.0f;
-        wheel_command_nm_ = 0.0f;
+        wheel_command_nm_.fill(0.0f);
         lift_generation_ = 0U;
     }
     return true;
@@ -313,12 +313,20 @@ bool LiftService::lowerAll() noexcept {
 }
 
 bool LiftService::setDriveTorque(float forward_torque_nm) noexcept {
-    if (!std::isfinite(forward_torque_nm)) return false;
+    return setDriveWheelTorques(forward_torque_nm, forward_torque_nm);
+}
+
+bool LiftService::setDriveWheelTorques(float left_forward_torque_nm,
+                                       float right_forward_torque_nm) noexcept {
+    if (!std::isfinite(left_forward_torque_nm) ||
+        !std::isfinite(right_forward_torque_nm)) return false;
 
     IrqGuard guard;
     if (!initialized_) return false;
-    wheel_command_nm_ = std::clamp(
-        forward_torque_nm, -config_.max_wheel_torque_nm, config_.max_wheel_torque_nm);
+    wheel_command_nm_[0] = std::clamp(
+        left_forward_torque_nm, -config_.max_wheel_torque_nm, config_.max_wheel_torque_nm);
+    wheel_command_nm_[1] = std::clamp(
+        right_forward_torque_nm, -config_.max_wheel_torque_nm, config_.max_wheel_torque_nm);
     return true;
 }
 
@@ -330,7 +338,7 @@ void LiftService::stop() noexcept {
     active_mask_ = 0U;
     reference_speed_rad_s_ = 0.0f;
     sync_error_rad_ = 0.0f;
-    wheel_command_nm_ = 0.0f;
+    wheel_command_nm_.fill(0.0f);
     position_pid_.fill(PidState{});  // 保持位置时清掉外环历史，速度环积分保留以承重。
     for (std::size_t i = 0; i < kLegCount; ++i) {
         leg_target_extension_rad_[i] = measured_extension_rad_[i];
@@ -346,7 +354,7 @@ void LiftService::tick() noexcept {
     std::uint8_t active_mask = 0U;
     bool moving = false;
     std::uint32_t generation = 0U;
-    float wheel_command_nm = 0.0f;
+    std::array<float, kDriveCount> wheel_command_nm{};
 
     {
         IrqGuard guard;
@@ -480,10 +488,10 @@ void LiftService::tick() noexcept {
         next_reference_speed_rad_s = 0.0f;
     }
 
-    const float wheel_command = std::clamp(
-        wheel_command_nm, -config_.max_wheel_torque_nm, config_.max_wheel_torque_nm);
     std::array<float, kDriveCount> wheel_outputs{};
     for (std::size_t i = 0; i < kDriveCount; ++i) {
+        const float wheel_command = std::clamp(
+            wheel_command_nm[i], -config_.max_wheel_torque_nm, config_.max_wheel_torque_nm);
         wheel_outputs[i] =
             wheel_command * static_cast<float>(config_.wheel_direction[i]);
     }

@@ -3,6 +3,7 @@ add_subdirectory(Fusion_Service)
 add_subdirectory(Referee)
 add_subdirectory(Chassis)
 add_subdirectory(Lift)
+add_subdirectory(RcLink)
 target_sources(
         ${CMAKE_PROJECT_NAME}
         PRIVATE

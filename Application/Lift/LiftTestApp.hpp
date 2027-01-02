@@ -8,7 +8,7 @@ struct RcSnapshot;
 namespace LiftTestApp {
 
 inline constexpr std::uint32_t kTelemetryMagic = 0x4C465431U;  // "LFT1"
-inline constexpr std::uint32_t kTelemetryVersion = 4U;
+inline constexpr std::uint32_t kTelemetryVersion = 5U;
 
 struct Telemetry {
     std::uint32_t magic;
@@ -32,14 +32,17 @@ struct Telemetry {
     float speed_feedback_rad_s[4];  // 速度环反馈（伸出角坐标系，已乘安装方向）
     std::uint8_t state_code;        // CH7/CH8 解码：0x00 未升起、0x02 升起、0x03 收前腿、0x01 收后腿
     std::uint8_t driving_enabled;   // 当前非未升起且四腿反馈有效、允许接近轮驱动
+    float approach_speed_target_rad_s[2];    // 接近轮电机速度目标（前进坐标系）
+    float approach_speed_feedback_rad_s[2];  // 接近轮电机速度反馈（前进坐标系）
+    float approach_torque_nm[2];             // 速度环输出（车辆前进方向力矩）
 };
 
 // 注册四台 DM 和两台 M3508，应用启动时调用一次；不使能升降电机。
 bool Init() noexcept;
 
-// 1 kHz 调用，与底盘共用 Snapshot 和 armed 状态。forward_normalised 与底盘前进通道相同。
+// 1 kHz 调用，与底盘共用 Snapshot 和 armed 状态。forward_speed_mps 是底盘前进目标速度。
 void Tick(const RcSnapshot& snapshot, std::uint32_t now_ms, bool armed,
-          float forward_normalised) noexcept;
+          float forward_speed_mps) noexcept;
 
 // 当前底盘状态非“未升起”时返回 true：底盘原转向功能应禁用，接近轮可前后驱动。
 [[nodiscard]] bool DrivingEnabled() noexcept;
